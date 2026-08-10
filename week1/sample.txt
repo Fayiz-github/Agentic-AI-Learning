@@ -1,0 +1,5 @@
+Hello from the local file reader!
+This is line 2 — agent primitives beat frameworks for learning.
+Line 3: always sanitize your eval() inputs.
+Line 4: context windows fill up faster than you expect.
+Line 5: tool schemas are contracts the model will sometimes violate.
