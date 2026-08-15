@@ -1,0 +1,13 @@
+# Generated database files — do not commit these
+db/
+
+# Python cache files
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment files — contain API keys
+.env
+
+# HuggingFace model cache (if stored locally)
+.cache/

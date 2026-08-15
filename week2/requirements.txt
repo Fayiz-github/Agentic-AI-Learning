@@ -1,0 +1,8 @@
+groq
+python-dotenv
+langgraph>=0.2
+langchain-core>=0.3
+langchain-groq>=0.2
+chromadb>=0.5
+sentence-transformers>=3.0
+rank-bm25
