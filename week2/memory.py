@@ -289,7 +289,7 @@ def extract_and_save(messages, user_id, llm=None):
     # If no LLM was passed in, create one (temperature=0 = most predictable for extraction)
     if llm is None:
         llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-20b",
             temperature=0,
             api_key=os.environ.get("GROQ_API_KEY"),
         )
@@ -375,7 +375,7 @@ def extract_and_save(messages, user_id, llm=None):
 
 if __name__ == "__main__":
     llm  = ChatGroq(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-20b",
         temperature=0,
         api_key=os.environ.get("GROQ_API_KEY"),
     )

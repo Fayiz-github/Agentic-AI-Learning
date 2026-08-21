@@ -51,10 +51,10 @@ os.makedirs("db", exist_ok=True)
 # temperature=0.2 makes answers focused but not completely rigid.
 # max_tokens=2048 limits how long the model's response can be.
 llm = ChatGroq(
-    model="llama-3.3-70b-versatile",
+    model="openai/gpt-oss-20b",
     temperature=0.2,
     api_key=os.environ.get("GROQ_API_KEY"),
-    max_tokens=2048,
+    max_tokens=512,   # keep output short to stay within TPM limits
 )
 
 # bind_tools() tells the model which tools exist and how to call them
@@ -82,16 +82,30 @@ def load_memory_node(state: AgentState) -> dict:
 
 def agent_node(state: AgentState) -> dict:
     """Call the LLM with the current conversation history.
-    The LLM will either give a final text answer or request a tool call."""
+    The LLM will either give a final text answer or request a tool call.
+    Retries automatically on rate-limit (429) errors."""
+    import time
 
     # Before calling the LLM, check if the conversation has gotten too long.
     # summarize_if_long() compresses old messages into a summary if needed.
     messages = summarize_if_long(state["messages"], llm)
 
-    # Send the (possibly trimmed) message history to the LLM
-    response = llm_with_tools.invoke(messages)
+    # Retry up to 3 times on rate-limit errors
+    for attempt in range(3):
+        try:
+            response = llm_with_tools.invoke(messages)
+            return {"messages": [response]}
+        except Exception as e:
+            err = str(e)
+            if "429" in err or "rate_limit" in err.lower():
+                wait = 45 * (attempt + 1)   # 45s, 90s, 135s
+                print(f"  [Rate limit] Waiting {wait}s before retry {attempt + 1}/3...")
+                time.sleep(wait)
+            else:
+                raise   # non-rate-limit errors bubble up immediately
 
-    # Returning {"messages": [response]} appends the response to the conversation
+    # Final attempt after retries
+    response = llm_with_tools.invoke(messages)
     return {"messages": [response]}
 
 
@@ -239,6 +253,27 @@ def chat(user_id="traveller_01", thread_id="session_01"):
             print("[Error: " + str(error) + "]")
             continue
 
+        # Walk through all messages in order and print tool calls + results
+        # This shows the agent's reasoning steps, matching the Week 1 output style.
+        from langchain_core.messages import ToolMessage
+        for msg in result["messages"]:
+            # AI message that contains tool call requests
+            if isinstance(msg, AIMessage) and hasattr(msg, "tool_calls") and msg.tool_calls:
+                for tc in msg.tool_calls:
+                    # Format: [TOOL] tool_name(arg="value")
+                    args_str = ", ".join(k + "=" + repr(v) for k, v in tc["args"].items())
+                    print("  [TOOL] " + tc["name"] + "(" + args_str + ")")
+
+            # Tool result message
+            elif isinstance(msg, ToolMessage):
+                # Truncate long results so they don't flood the terminal
+                result_text = str(msg.content)
+                if len(result_text) > 300:
+                    result_text = result_text[:300] + "..."
+                # Indent each line of the result
+                indented = "\n         ".join(result_text.splitlines())
+                print("  [RES]  " + indented)
+
         # Find and print the agent's final reply.
         # Walk backwards (newest to oldest) to find the most recent final answer.
         messages_newest_first = list(reversed(result["messages"]))
@@ -256,6 +291,7 @@ def chat(user_id="traveller_01", thread_id="session_01"):
             # This is the final answer — print it and stop looking
             print("\nAgent: " + msg.content + "\n")
             break
+
 
 
 # ---------------------------------------------------------------------------
