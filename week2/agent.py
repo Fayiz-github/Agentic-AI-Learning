@@ -80,33 +80,68 @@ def load_memory_node(state: AgentState) -> dict:
         return {"messages": []}
 
 
+def _sanitize_response(response: AIMessage) -> AIMessage:
+    """Remove any tool calls whose name is empty or None.
+
+    The Groq API raises a 400 'Tools should have a name!' error on the
+    *next* turn when a previous AIMessage contains a tool call with
+    name='' or name=None. This happens occasionally with openai/gpt-oss-20b.
+    Stripping the malformed call lets the conversation continue.
+    """
+    if not hasattr(response, "tool_calls") or not response.tool_calls:
+        return response
+
+    clean_calls = [tc for tc in response.tool_calls if tc.get("name")]
+    if len(clean_calls) == len(response.tool_calls):
+        return response   # nothing to fix
+
+    # Rebuild the message with only the valid tool calls
+    response.tool_calls = clean_calls
+    # Also scrub the raw additional_kwargs that Groq/OpenAI format uses
+    if "tool_calls" in response.additional_kwargs:
+        response.additional_kwargs["tool_calls"] = [
+            tc for tc in response.additional_kwargs["tool_calls"]
+            if tc.get("function", {}).get("name")
+        ]
+    return response
+
+
 def agent_node(state: AgentState) -> dict:
     """Call the LLM with the current conversation history.
     The LLM will either give a final text answer or request a tool call.
-    Retries automatically on rate-limit (429) errors."""
+    Retries automatically on rate-limit (429) and 'Tools should have a
+    name' (400) errors."""
     import time
 
     # Before calling the LLM, check if the conversation has gotten too long.
     # summarize_if_long() compresses old messages into a summary if needed.
     messages = summarize_if_long(state["messages"], llm)
 
-    # Retry up to 3 times on rate-limit errors
+    # Retry up to 3 times on transient errors
     for attempt in range(3):
         try:
             response = llm_with_tools.invoke(messages)
-            return {"messages": [response]}
+            return {"messages": [_sanitize_response(response)]}
         except Exception as e:
             err = str(e)
             if "429" in err or "rate_limit" in err.lower():
                 wait = 45 * (attempt + 1)   # 45s, 90s, 135s
                 print(f"  [Rate limit] Waiting {wait}s before retry {attempt + 1}/3...")
                 time.sleep(wait)
+            elif "Tools should have a name" in err or ("400" in err and "name" in err):
+                # Groq 400: malformed tool call in history — strip nameless calls
+                # from the messages and retry with cleaned history
+                print("  [Warning] Malformed tool-call in history, cleaning and retrying...")
+                messages = [
+                    _sanitize_response(m) if isinstance(m, AIMessage) else m
+                    for m in messages
+                ]
             else:
-                raise   # non-rate-limit errors bubble up immediately
+                raise   # non-recoverable errors bubble up immediately
 
     # Final attempt after retries
     response = llm_with_tools.invoke(messages)
-    return {"messages": [response]}
+    return {"messages": [_sanitize_response(response)]}
 
 
 def save_memory_node(state: AgentState) -> dict:
