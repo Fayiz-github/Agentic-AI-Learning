@@ -11,3 +11,8 @@ __pycache__/
 
 # HuggingFace model cache (if stored locally)
 .cache/
+
+# Delivery reports — kept local only
+Week2_Delivery_Report.docx
+Week2_Submission_Report.docx
+generate_report.py

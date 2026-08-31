@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 *.pyo
@@ -27,3 +27,7 @@ dist/
 
 # Windows
 Thumbs.db
+
+# Submission / delivery reports — kept local only
+*Submission_Report.docx
+*Delivery_Report.docx

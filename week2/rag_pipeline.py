@@ -114,8 +114,12 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
             chunks.append(chunk)
 
         # Move the start forward by the chunk length MINUS the overlap,
-        # so the next chunk begins slightly before this one ended
-        start = start + len(chunk) - overlap
+        # so the next chunk begins slightly before this one ended.
+        # Guard: always advance by at least 1 to prevent an infinite loop
+        # when the remaining tail is exactly `overlap` characters long
+        # (len(chunk) - overlap == 0 in that edge case).
+        advance = len(chunk) - overlap
+        start = start + max(advance, 1)
 
     return chunks
 
