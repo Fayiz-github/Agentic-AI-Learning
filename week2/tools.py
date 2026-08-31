@@ -219,8 +219,9 @@ def _init_search():
 
     bm25_index = BM25Okapi(tokenized_docs)
 
-    # Load the sentence embedding model (converts text to numbers for semantic search)
-    embed_model = SentenceTransformer("all-MiniLM-L6-v2")
+    # Load the sentence embedding model (converts text to numbers for semantic search).
+    # show_progress_bar=False keeps the agent's terminal output clean.
+    embed_model = SentenceTransformer("all-MiniLM-L6-v2", show_progress_bar=False)
 
     # Save everything into the shared dict so future calls can reuse them
     _search_state["initialized"] = True
