@@ -34,7 +34,7 @@ DIVIDER = "=" * 60
 
 # Set up the LLM with all four tools bound to it
 llm = ChatGroq(
-    model="openai/gpt-oss-20b",
+    model="compound-mini",
     temperature=0.2,
     api_key=os.environ.get("GROQ_API_KEY"),
 )

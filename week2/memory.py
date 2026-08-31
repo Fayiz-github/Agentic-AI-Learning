@@ -134,7 +134,7 @@ def save_preference(user_id, key, value):
 # newest half verbatim so the model has full context for the current exchange.
 # ---------------------------------------------------------------------------
 
-MAX_MESSAGES = 12   # start summarising once the conversation exceeds this many messages
+MAX_MESSAGES = 8   # start summarising once the conversation exceeds this many messages
 
 
 def summarize_if_long(messages, llm, max_messages=MAX_MESSAGES):
@@ -289,7 +289,7 @@ def extract_and_save(messages, user_id, llm=None):
     # If no LLM was passed in, create one (temperature=0 = most predictable for extraction)
     if llm is None:
         llm = ChatGroq(
-            model="openai/gpt-oss-20b",
+            model="compound-mini",
             temperature=0,
             api_key=os.environ.get("GROQ_API_KEY"),
         )
@@ -375,7 +375,7 @@ def extract_and_save(messages, user_id, llm=None):
 
 if __name__ == "__main__":
     llm  = ChatGroq(
-        model="openai/gpt-oss-20b",
+        model="compound-mini",
         temperature=0,
         api_key=os.environ.get("GROQ_API_KEY"),
     )

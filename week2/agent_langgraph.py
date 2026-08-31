@@ -35,7 +35,7 @@ WEEK1_TOOLS = [calculator, get_weather, read_file]
 
 # Create the LLM — temperature=0.2 keeps answers focused but not too rigid
 llm = ChatGroq(
-    model="openai/gpt-oss-20b",
+    model="compound-mini",
     temperature=0.2,
     api_key=os.environ.get("GROQ_API_KEY"),
 )

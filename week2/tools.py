@@ -274,7 +274,7 @@ def _combine_rankings_with_rrf(rankings, k=60):
 
 
 @tool
-def search_documents(query: str, top_k: int = 5) -> str:
+def search_documents(query: str, top_k: int = 3) -> str:
     """
     Search the travel city-guide corpus using hybrid semantic + keyword retrieval.
 
@@ -284,7 +284,7 @@ def search_documents(query: str, top_k: int = 5) -> str:
 
     Args:
         query: Natural-language search query describing what you need to find.
-        top_k: Number of result passages to return (default 5, max 10).
+        top_k: Number of result passages to return (default 3, max 5).
     """
     # Make sure the search components are loaded (first call takes ~2 seconds)
     success, error_message = _init_search()
@@ -298,9 +298,9 @@ def search_documents(query: str, top_k: int = 5) -> str:
     corpus_ids  = _search_state["corpus_ids"]
     embed_model = _search_state["embed_model"]
 
-    # Cap at 10 results so we don't overwhelm the LLM's context window
-    if top_k > 10:
-        top_k = 10
+    # Cap at 5 results to stay within the model's token budget
+    if top_k > 5:
+        top_k = 5
 
     # We retrieve a larger "pool" of candidates first, then narrow down to top_k.
     # This gives both search methods enough room to find good results.
@@ -357,13 +357,19 @@ def search_documents(query: str, top_k: int = 5) -> str:
     for i in range(len(corpus_ids)):
         id_to_doc[corpus_ids[i]] = corpus_docs[i]
 
+    # Limit each chunk to 350 chars so the total search result fits comfortably
+    # within the model's 8 000-token context window even after several turns.
+    MAX_CHUNK_CHARS = 350
+
     formatted_results = []
     for doc_id in top_ids:
         # Check if the ID exists in our lookup
         if doc_id not in id_to_doc:
             continue
 
-        chunk_text = id_to_doc[doc_id]
+        chunk_text = id_to_doc[doc_id][:MAX_CHUNK_CHARS]
+        if len(id_to_doc[doc_id]) > MAX_CHUNK_CHARS:
+            chunk_text = chunk_text.rstrip() + "..."
 
         # Chunk IDs look like "paris_3" or "new_york_7"
         # rsplit("_", 1) splits on the LAST underscore only: ["new_york", "7"]

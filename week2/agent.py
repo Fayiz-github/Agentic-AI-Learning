@@ -51,7 +51,7 @@ os.makedirs("db", exist_ok=True)
 # temperature=0.2 makes answers focused but not completely rigid.
 # max_tokens=2048 limits how long the model's response can be.
 llm = ChatGroq(
-    model="openai/gpt-oss-20b",
+    model="compound-mini",
     temperature=0.2,
     api_key=os.environ.get("GROQ_API_KEY"),
     max_tokens=512,   # keep output short to stay within TPM limits
@@ -85,7 +85,7 @@ def _sanitize_response(response: AIMessage) -> AIMessage:
 
     The Groq API raises a 400 'Tools should have a name!' error on the
     *next* turn when a previous AIMessage contains a tool call with
-    name='' or name=None. This happens occasionally with openai/gpt-oss-20b.
+    name='' or name=None. This can happen with some Groq models.
     Stripping the malformed call lets the conversation continue.
     """
     if not hasattr(response, "tool_calls") or not response.tool_calls:
@@ -128,6 +128,13 @@ def agent_node(state: AgentState) -> dict:
                 wait = 45 * (attempt + 1)   # 45s, 90s, 135s
                 print(f"  [Rate limit] Waiting {wait}s before retry {attempt + 1}/3...")
                 time.sleep(wait)
+            elif "413" in err or "Request too large" in err or "tokens per minute" in err.lower():
+                # Context window exceeded — force an aggressive trim:
+                # keep only the last 4 non-system messages and retry.
+                print("  [Warning] Context too large, trimming history and retrying...")
+                system_msgs = [m for m in messages if isinstance(m, SystemMessage)]
+                other_msgs  = [m for m in messages if not isinstance(m, SystemMessage)]
+                messages = system_msgs + other_msgs[-4:]
             elif "Tools should have a name" in err or ("400" in err and "name" in err):
                 # Groq 400: malformed tool call in history — strip nameless calls
                 # from the messages and retry with cleaned history
