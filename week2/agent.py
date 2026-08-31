@@ -106,38 +106,55 @@ def _sanitize_response(response: AIMessage) -> AIMessage:
     return response
 
 
+def _is_too_large(err: str) -> bool:
+    """Return True for any Groq 'request too large' error variant."""
+    markers = [
+        "413",
+        "request_too_large",
+        "Request Entity Too Large",
+        "Request too large",
+        "tokens per minute",
+    ]
+    return any(m in err for m in markers)
+
+
 def agent_node(state: AgentState) -> dict:
     """Call the LLM with the current conversation history.
     The LLM will either give a final text answer or request a tool call.
-    Retries automatically on rate-limit (429) and 'Tools should have a
-    name' (400) errors."""
+    Retries automatically on rate-limit (429), context-overflow (413),
+    and malformed-tool-call (400) errors."""
     import time
 
-    # Before calling the LLM, check if the conversation has gotten too long.
-    # summarize_if_long() compresses old messages into a summary if needed.
-    messages = summarize_if_long(state["messages"], llm)
+    messages = list(state["messages"])   # work on a local copy
 
     # Retry up to 3 times on transient errors
     for attempt in range(3):
+        # Try to summarise inside the loop so a 413 from summarise is also caught
+        try:
+            messages = summarize_if_long(messages, llm)
+        except Exception:
+            pass   # if summarisation itself fails, proceed with raw messages
+
         try:
             response = llm_with_tools.invoke(messages)
             return {"messages": [_sanitize_response(response)]}
         except Exception as e:
             err = str(e)
             if "429" in err or "rate_limit" in err.lower():
-                wait = 45 * (attempt + 1)   # 45s, 90s, 135s
+                wait = 45 * (attempt + 1)   # 45 s, 90 s, 135 s
                 print(f"  [Rate limit] Waiting {wait}s before retry {attempt + 1}/3...")
                 time.sleep(wait)
-            elif "413" in err or "Request too large" in err or "tokens per minute" in err.lower():
-                # Context window exceeded — force an aggressive trim:
-                # keep only the last 4 non-system messages and retry.
-                print("  [Warning] Context too large, trimming history and retrying...")
+            elif _is_too_large(err):
+                # Keep progressively fewer messages on each retry:
+                #   attempt 0 → keep last 4
+                #   attempt 1 → keep last 2
+                #   attempt 2 → keep last 1
+                keep = max(1, 4 - attempt * 2)
+                print(f"  [Warning] Context too large, keeping last {keep} message(s) and retrying...")
                 system_msgs = [m for m in messages if isinstance(m, SystemMessage)]
                 other_msgs  = [m for m in messages if not isinstance(m, SystemMessage)]
-                messages = system_msgs + other_msgs[-4:]
+                messages = system_msgs + other_msgs[-keep:]
             elif "Tools should have a name" in err or ("400" in err and "name" in err):
-                # Groq 400: malformed tool call in history — strip nameless calls
-                # from the messages and retry with cleaned history
                 print("  [Warning] Malformed tool-call in history, cleaning and retrying...")
                 messages = [
                     _sanitize_response(m) if isinstance(m, AIMessage) else m
@@ -146,7 +163,7 @@ def agent_node(state: AgentState) -> dict:
             else:
                 raise   # non-recoverable errors bubble up immediately
 
-    # Final attempt after retries
+    # Final attempt with whatever messages are left
     response = llm_with_tools.invoke(messages)
     return {"messages": [_sanitize_response(response)]}
 
