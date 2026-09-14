@@ -1,7 +1,7 @@
 """
 YOUR OWN TOOL, WRAPPED AS A REAL MCP SERVER
 =====================================================================
-WHAT THIS SCRIPT DOES, IN PLAIN WORDS:
+WHAT THIS CODE DOES:
 
   In earlier scripts, "search_flights" was just a Python function
   living inside the same file as the agent that used it. This script

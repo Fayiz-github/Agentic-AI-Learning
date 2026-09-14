@@ -31,10 +31,10 @@ import sys    # sys.argv lets us read command-line arguments
 import uuid   # uuid.uuid4() generates a unique random ID
 from dotenv import load_dotenv
 
-load_dotenv()   # reads GROQ_API_KEY from .env into os.environ
+load_dotenv()   # reads OPENAI_API_KEY from .env into os.environ
 
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
+from langchain_openai import ChatOpenAI
+from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
 from langgraph.graph import StateGraph, END
 from langgraph.prebuilt import ToolNode
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -50,15 +50,45 @@ os.makedirs("db", exist_ok=True)
 # Create the LLM.
 # temperature=0.2 makes answers focused but not completely rigid.
 # max_tokens=2048 limits how long the model's response can be.
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
+llm = ChatOpenAI(
+    model="gpt-5-nano",
     temperature=0.2,
-    api_key=os.environ.get("GROQ_API_KEY"),
-    max_tokens=512,   # keep output short to stay within TPM limits
+    api_key=os.environ.get("OPENAI_API_KEY"),
+    max_tokens=4096,   # gpt-5-nano uses 384-448 hidden reasoning tokens per call;
+                       # 4096 ensures reasoning + tool call + full text answer all fit.
 )
 
 # bind_tools() tells the model which tools exist and how to call them
 llm_with_tools = llm.bind_tools(ALL_TOOLS)
+
+
+def _force_answer(messages: list) -> AIMessage:
+    """Get a non-empty text response using escalating strategies.
+    Called when gpt-5-nano returns content='' as its final response."""
+    # Strategy 1: HumanMessage nudge (SystemMessage is silently ignored mid-conversation)
+    nudge = HumanMessage(content=(
+        "Please provide a complete, helpful text answer to the original question "
+        "based on the information you just retrieved. You must respond with text."
+    ))
+    resp = llm.invoke(messages + [nudge])
+    if resp.content:
+        return resp
+
+    # Strategy 2: stronger retry — include the empty response, ask again
+    stronger = HumanMessage(content="Answer in plain text. What did you find?")
+    resp2 = llm.invoke(messages + [resp, stronger])
+    if resp2.content:
+        return resp2
+
+    # Strategy 3 (last resort): synthesize from ToolMessage content directly
+    tool_results = [m.content for m in messages if isinstance(m, ToolMessage)]
+    if tool_results:
+        combined = "\n\n---\n\n".join(t[:500] for t in tool_results[-3:])
+        print("  [Agent] Synthesising answer from tool results (model returned empty 3x)")
+        return AIMessage(content="Based on the information retrieved:\n\n" + combined)
+
+    # Strategy 4: generic fallback — never return empty to the user
+    return AIMessage(content="I wasn't able to generate a response. Please try rephrasing your question.")
 
 
 # ---------------------------------------------------------------------------
@@ -83,9 +113,9 @@ def load_memory_node(state: AgentState) -> dict:
 def _sanitize_response(response: AIMessage) -> AIMessage:
     """Remove any tool calls whose name is empty or None.
 
-    The Groq API raises a 400 'Tools should have a name!' error on the
+    The OpenAI API can raise a 400 'Tools should have a name!' error on the
     *next* turn when a previous AIMessage contains a tool call with
-    name='' or name=None. This can happen with some Groq models.
+    name='' or name=None.
     Stripping the malformed call lets the conversation continue.
     """
     if not hasattr(response, "tool_calls") or not response.tool_calls:
@@ -97,7 +127,7 @@ def _sanitize_response(response: AIMessage) -> AIMessage:
 
     # Rebuild the message with only the valid tool calls
     response.tool_calls = clean_calls
-    # Also scrub the raw additional_kwargs that Groq/OpenAI format uses
+    # Also scrub the raw additional_kwargs that OpenAI format uses
     if "tool_calls" in response.additional_kwargs:
         response.additional_kwargs["tool_calls"] = [
             tc for tc in response.additional_kwargs["tool_calls"]
@@ -107,7 +137,7 @@ def _sanitize_response(response: AIMessage) -> AIMessage:
 
 
 def _is_too_large(err: str) -> bool:
-    """Return True for any Groq 'request too large' error variant."""
+    """Return True for any OpenAI 'request too large' error variant."""
     markers = [
         "413",
         "request_too_large",
@@ -128,6 +158,11 @@ def agent_node(state: AgentState) -> dict:
 
     messages = list(state["messages"])   # work on a local copy
 
+    # Ensure system messages precede user/conversation messages
+    sys_msgs = [m for m in messages if isinstance(m, SystemMessage)]
+    non_sys_msgs = [m for m in messages if not isinstance(m, SystemMessage)]
+    messages = sys_msgs + non_sys_msgs
+
     # Retry up to 3 times on transient errors
     for attempt in range(3):
         # Try to summarise inside the loop so a 413 from summarise is also caught
@@ -137,8 +172,14 @@ def agent_node(state: AgentState) -> dict:
             pass   # if summarisation itself fails, proceed with raw messages
 
         try:
-            response = llm_with_tools.invoke(messages)
-            return {"messages": [_sanitize_response(response)]}
+            response = _sanitize_response(llm_with_tools.invoke(messages))
+            # EMPTY-RESPONSE FIX: gpt-5-nano sometimes produces content='' as a final
+            # response after processing tool results. Escalate through nudge → extraction.
+            has_tool_calls = bool(getattr(response, "tool_calls", None))
+            if not has_tool_calls and not response.content:
+                print("  [Agent] Empty final response — escalating to _force_answer...")
+                response = _force_answer(messages)
+            return {"messages": [response]}
         except Exception as e:
             err = str(e)
             if "429" in err or "rate_limit" in err.lower():
@@ -165,14 +206,26 @@ def agent_node(state: AgentState) -> dict:
                 raise   # non-recoverable errors bubble up immediately
 
     # Final attempt with whatever messages are left
-    response = llm_with_tools.invoke(messages)
-    return {"messages": [_sanitize_response(response)]}
+    response = _sanitize_response(llm_with_tools.invoke(messages))
+    # EMPTY-RESPONSE FIX — same escalation as inside the retry loop
+    has_tool_calls = bool(getattr(response, "tool_calls", None))
+    if not has_tool_calls and not response.content:
+        print("  [Agent] Empty final response — escalating to _force_answer...")
+        response = _force_answer(messages)
+    return {"messages": [response]}
 
 
 def save_memory_node(state: AgentState) -> dict:
     """Run once at the end of each turn: scan the conversation for any new user
     preferences (diet, budget, travel style, etc.) and save them for future sessions."""
-    extract_and_save(state["messages"], state["user_id"], llm)
+    try:
+        new_prefs = extract_and_save(state["messages"], state["user_id"], llm)
+        if new_prefs:
+            print("  [Memory] Saved preferences: " + str(new_prefs))
+        else:
+            print("  [Memory] No new preferences found this turn.")
+    except Exception as mem_err:
+        print("  [Memory] Warning — could not save preferences: " + str(mem_err))
     # Return empty messages — this node doesn't add anything to the conversation
     return {"messages": []}
 
@@ -241,6 +294,10 @@ def chat(user_id="traveller_01", thread_id="session_01"):
     The conversation is saved to SQLite after each turn, so you can stop
     the script and restart it with the same thread_id to continue where you left off.
 
+    LangGraph checkpointing restores the full conversation history automatically
+    on every invoke() call — we only pass the NEW human message each turn
+    (plus the system prompt on the very first turn so the thread is initialised).
+
     Commands you can type during the chat:
       quit   — end the session
       new    — start a fresh conversation (new thread ID, same user)
@@ -249,6 +306,12 @@ def chat(user_id="traveller_01", thread_id="session_01"):
     # config is passed to graph.invoke() to link this turn to the correct saved state
     config         = {"configurable": {"thread_id": thread_id}}
     system_message = SystemMessage(content=SYSTEM_PROMPT)
+
+    # Track whether this is the first message in the thread.
+    # On the first turn we include the system prompt so the model knows its role.
+    # On subsequent turns the checkpointer restores the full history — we only
+    # send the new human message to avoid duplicating the system prompt every turn.
+    first_turn = True
 
     print("\n" + "=" * 60)
     print("Travel Guide Agent — Week 2")
@@ -287,8 +350,9 @@ def chat(user_id="traveller_01", thread_id="session_01"):
 
         if user_input.lower() == "new":
             # uuid.uuid4() generates a random unique ID; [:8] keeps only 8 characters
-            thread_id = str(uuid.uuid4())[:8]
-            config    = {"configurable": {"thread_id": thread_id}}
+            thread_id  = str(uuid.uuid4())[:8]
+            config     = {"configurable": {"thread_id": thread_id}}
+            first_turn = True   # reset so system prompt is injected into the new thread
             print("[Started new thread: " + thread_id + "]")
             continue
 
@@ -300,11 +364,20 @@ def chat(user_id="traveller_01", thread_id="session_01"):
                 print("[No preferences saved yet]")
             continue
 
+        # Build the message list for this turn:
+        #   - First turn  → system prompt + user message  (initialises the thread)
+        #   - Later turns → user message only             (history restored by checkpointer)
+        if first_turn:
+            turn_messages = [system_message, HumanMessage(content=user_input)]
+            first_turn = False
+        else:
+            turn_messages = [HumanMessage(content=user_input)]
+
         # Send the user's message through the full LangGraph pipeline
         try:
             result = graph.invoke(
                 {
-                    "messages": [system_message, HumanMessage(content=user_input)],
+                    "messages": turn_messages,
                     "user_id":  user_id,
                 },
                 config,

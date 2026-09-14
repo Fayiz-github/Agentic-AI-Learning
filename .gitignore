@@ -29,5 +29,5 @@ dist/
 Thumbs.db
 
 # Submission / delivery reports — kept local only
-*Submission_Report.docx
-*Delivery_Report.docx
+*.docx
+~$*

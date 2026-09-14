@@ -17,9 +17,9 @@ import os
 import sqlite3
 from dotenv import load_dotenv
 
-load_dotenv()   # reads GROQ_API_KEY from the .env file
+load_dotenv()   # reads OPENAI_API_KEY from the .env file
 
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langgraph.graph import StateGraph, END
 from langgraph.prebuilt import ToolNode
@@ -33,10 +33,10 @@ os.makedirs("db", exist_ok=True)
 DIVIDER = "=" * 60
 
 # Set up the LLM with all four tools bound to it
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
+llm = ChatOpenAI(
+    model="gpt-5-nano",
     temperature=0.2,
-    api_key=os.environ.get("GROQ_API_KEY"),
+    api_key=os.environ.get("OPENAI_API_KEY"),
 )
 llm_with_tools = llm.bind_tools(ALL_TOOLS)
 

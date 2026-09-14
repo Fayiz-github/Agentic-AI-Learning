@@ -119,7 +119,7 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
         # when the remaining tail is exactly `overlap` characters long
         # (len(chunk) - overlap == 0 in that edge case).
         advance = len(chunk) - overlap
-        start = start + max(advance, 1)
+        start = start + max(advance, chunk_size // 2)  # min advance = half chunk, prevents duplicate micro-chunks
 
     return chunks
 

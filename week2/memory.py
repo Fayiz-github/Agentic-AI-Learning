@@ -21,10 +21,10 @@ from pathlib import Path
 from typing import Optional
 
 from langchain_core.messages import AnyMessage, HumanMessage, AIMessage, SystemMessage
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 from dotenv import load_dotenv
 
-load_dotenv()   # reads GROQ_API_KEY from .env
+load_dotenv()   # reads OPENAI_API_KEY from .env
 
 # ---------------------------------------------------------------------------
 # Storage setup — figure out where to save memory files
@@ -288,10 +288,10 @@ def extract_and_save(messages, user_id, llm=None):
     """
     # If no LLM was passed in, create one (temperature=0 = most predictable for extraction)
     if llm is None:
-        llm = ChatGroq(
-            model="openai/gpt-oss-120b",
+        llm = ChatOpenAI(
+            model="gpt-5-nano",
             temperature=0,
-            api_key=os.environ.get("GROQ_API_KEY"),
+            api_key=os.environ.get("OPENAI_API_KEY"),
         )
 
     # Filter out system messages — we only want the actual conversation
@@ -374,10 +374,10 @@ def extract_and_save(messages, user_id, llm=None):
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    llm  = ChatGroq(
-        model="openai/gpt-oss-120b",
+    llm  = ChatOpenAI(
+        model="gpt-5-nano",
         temperature=0,
-        api_key=os.environ.get("GROQ_API_KEY"),
+        api_key=os.environ.get("OPENAI_API_KEY"),
     )
     USER = "demo_traveller_99"   # a fake user ID just for this demo
 

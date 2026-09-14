@@ -10,6 +10,7 @@
 import json
 import math
 import os
+import re
 import urllib.request
 import urllib.parse
 
@@ -211,16 +212,64 @@ def _init_search():
     all_docs = all_data["documents"]   # list of text strings
     all_ids  = all_data["ids"]         # list of ID strings like "paris_3"
 
+    # Load the sentence embedding model (converts text to numbers for semantic search).
+    embed_model = SentenceTransformer("all-MiniLM-L6-v2")
+
+    # Check if city guide files have updates not yet reflected in ChromaDB
+    guides_dir = os.path.join(this_folder, "data", "city_guides")
+    if os.path.exists(guides_dir):
+        needs_sync = not any("Eiffel Tower (iconic 330 m" in d for d in all_docs) or not any("Khatkhate" in d for d in all_docs)
+        if needs_sync:
+            # Re-sync collection with files on disk
+            try:
+                client.delete_collection("city_guides")
+            except Exception:
+                pass
+            collection = client.create_collection("city_guides")
+
+            def _chunk_text(text, chunk_size=512, overlap=64):
+                chunks = []
+                start = 0
+                while start < len(text):
+                    end = start + chunk_size
+                    chunk = text[start:end]
+                    if end < len(text):
+                        best_break = max(
+                            chunk.rfind(".\n"), chunk.rfind(". "), chunk.rfind("\n\n"),
+                            chunk.rfind("\n"), chunk.rfind("? "), chunk.rfind("! ")
+                        )
+                        if best_break > chunk_size // 3:
+                            chunk = chunk[:best_break + 1]
+                    chunk = chunk.strip()
+                    if len(chunk) > 40:
+                        chunks.append(chunk)
+                    advance = len(chunk) - overlap
+                    start += max(advance, chunk_size // 2)
+                return chunks
+
+            new_docs, new_ids, new_meta = [], [], []
+            for fname in sorted(os.listdir(guides_dir)):
+                if fname.endswith(".txt"):
+                    city = os.path.splitext(fname)[0]
+                    with open(os.path.join(guides_dir, fname), encoding="utf-8") as gf:
+                        gtxt = gf.read()
+                    for c_idx, c_text in enumerate(_chunk_text(gtxt)):
+                        new_docs.append(c_text)
+                        new_ids.append(f"{city}_{c_idx}")
+                        new_meta.append({"city": city, "chunk_index": c_idx})
+
+            new_embs = embed_model.encode(new_docs, show_progress_bar=False, batch_size=32).tolist()
+            collection.add(documents=new_docs, embeddings=new_embs, ids=new_ids, metadatas=new_meta)
+            all_docs = new_docs
+            all_ids = new_ids
+
     # BM25 needs each document split into individual words
     tokenized_docs = []
     for doc in all_docs:
-        words = doc.lower().split()    # split("hello world") -> ["hello", "world"]
+        words = re.findall(r"[a-zA-Z0-9]+", doc.lower())  # strip punctuation first
         tokenized_docs.append(words)
 
     bm25_index = BM25Okapi(tokenized_docs)
-
-    # Load the sentence embedding model (converts text to numbers for semantic search).
-    embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 
     # Save everything into the shared dict so future calls can reuse them
     _search_state["initialized"] = True
@@ -240,40 +289,26 @@ def _get_rrf_score(index, bm25_scores):
 
 
 def _combine_rankings_with_rrf(rankings, k=60):
-    """Merge multiple ranked lists into one using Reciprocal Rank Fusion (RRF).
-
-    How it works:
-    - Each document gets a score of 1 / (k + position) from every list it appears in
-    - Scores are added up across all lists
-    - Documents that rank well in BOTH lists get the highest total score
-    - k=60 is the standard constant — softens the difference between rank 1 and rank 2
-    """
+    """Merge multiple ranked lists into one using Reciprocal Rank Fusion (RRF)."""
     scores = {}   # will map doc_id -> total RRF score
 
     for ranked_list in rankings:
         for position, doc_id in enumerate(ranked_list):
-            # If this doc hasn't been seen before, start its score at 0
             if doc_id not in scores:
                 scores[doc_id] = 0.0
-
-            # Add this list's contribution: 1 / (k + position + 1)
-            # position starts at 0, so +1 prevents division by zero at position 0
             scores[doc_id] = scores[doc_id] + 1.0 / (k + position + 1)
 
-    # Convert the dict to a list of (doc_id, score) pairs, sorted by score descending
-    score_pairs = list(scores.items())   # items() gives [(doc_id, score), ...]
+    score_pairs = list(scores.items())
 
-    # Sort from highest score to lowest
-    # We define a helper so sorted() knows what to sort by
     def get_score(pair):
-        return pair[1]   # pair is (doc_id, score); pair[1] is the score
+        return pair[1]
 
     sorted_pairs = sorted(score_pairs, key=get_score, reverse=True)
     return sorted_pairs
 
 
 @tool
-def search_documents(query: str, top_k: int = 3) -> str:
+def search_documents(query: str, top_k: int = 5) -> str:
     """
     Search the travel city-guide corpus using hybrid semantic + keyword retrieval.
 
@@ -283,7 +318,7 @@ def search_documents(query: str, top_k: int = 3) -> str:
 
     Args:
         query: Natural-language search query describing what you need to find.
-        top_k: Number of result passages to return (default 3, max 5).
+        top_k: Number of result passages to return (default 5, max 8).
     """
     # Make sure the search components are loaded (first call takes ~2 seconds)
     success, error_message = _init_search()
@@ -297,72 +332,51 @@ def search_documents(query: str, top_k: int = 3) -> str:
     corpus_ids  = _search_state["corpus_ids"]
     embed_model = _search_state["embed_model"]
 
-    # Cap at 5 results to stay within the model's token budget
-    if top_k > 5:
+    # Ensure top_k is within 5 to 8
+    if top_k < 5:
         top_k = 5
+    if top_k > 8:
+        top_k = 8
 
     # We retrieve a larger "pool" of candidates first, then narrow down to top_k.
-    # This gives both search methods enough room to find good results.
     pool_size = min(20, len(corpus_docs))
 
     # --- Step A: Semantic search — find chunks most similar in MEANING ---
-
-    # encode() converts the query text into a list of numbers (an embedding vector)
     query_embedding = embed_model.encode(query).tolist()
 
-    # Ask ChromaDB to find the closest matching chunk vectors
     semantic_results = collection.query(
         query_embeddings=[query_embedding],
         n_results=pool_size,
         include=["documents", "metadatas"],
     )
-    # ChromaDB returns lists-of-lists (one per query); [0] gets our single query's results
     semantic_ranked_ids = semantic_results["ids"][0]
 
-    # --- Step B: Keyword search (BM25) — find chunks with the most matching words ---
-
-    # Split the query into individual words
-    query_tokens = query.lower().split()
-
-    # Get a keyword-match score for every chunk in the corpus
+    # --- Step B: Keyword search (BM25) ---
+    query_tokens = re.findall(r"[a-zA-Z0-9]+", query.lower())
     bm25_scores = bm25_index.get_scores(query_tokens)
 
-    # Sort all chunk positions 0..N by their BM25 score, highest first
-    all_positions = list(range(len(corpus_ids)))   # [0, 1, 2, 3, ...]
+    all_positions = list(range(len(corpus_ids)))
 
     def get_bm25_score(position):
         return bm25_scores[position]
 
     sorted_positions = sorted(all_positions, key=get_bm25_score, reverse=True)
-
-    # Keep only the top pool_size positions, then convert positions to chunk IDs
     best_positions = sorted_positions[:pool_size]
-    bm25_ranked_ids = []
-    for position in best_positions:
-        bm25_ranked_ids.append(corpus_ids[position])
+    bm25_ranked_ids = [corpus_ids[position] for position in best_positions]
 
     # --- Step C: Combine both rankings using Reciprocal Rank Fusion ---
     fused_results = _combine_rankings_with_rrf([semantic_ranked_ids, bm25_ranked_ids])
 
-    # Take only the top_k doc IDs (discard their scores — we just need the IDs)
-    top_ids = []
-    for doc_id, score in fused_results[:top_k]:
-        top_ids.append(doc_id)
+    top_ids = [doc_id for doc_id, score in fused_results[:top_k]]
 
     # --- Step D: Fetch the text for each top result and format it ---
+    id_to_doc = {corpus_ids[i]: corpus_docs[i] for i in range(len(corpus_ids))}
 
-    # Build a lookup dict: doc_id -> text, so we can find a chunk by its ID quickly
-    id_to_doc = {}
-    for i in range(len(corpus_ids)):
-        id_to_doc[corpus_ids[i]] = corpus_docs[i]
-
-    # Limit each chunk to 350 chars so the total search result fits comfortably
-    # within the model's 8 000-token context window even after several turns.
-    MAX_CHUNK_CHARS = 350
+    # Increase chunk char limit to 800 so full chunks (typically ~512 chars) fit without truncation
+    MAX_CHUNK_CHARS = 800
 
     formatted_results = []
     for doc_id in top_ids:
-        # Check if the ID exists in our lookup
         if doc_id not in id_to_doc:
             continue
 
@@ -370,12 +384,8 @@ def search_documents(query: str, top_k: int = 3) -> str:
         if len(id_to_doc[doc_id]) > MAX_CHUNK_CHARS:
             chunk_text = chunk_text.rstrip() + "..."
 
-        # Chunk IDs look like "paris_3" or "new_york_7"
-        # rsplit("_", 1) splits on the LAST underscore only: ["new_york", "7"]
         parts     = doc_id.rsplit("_", 1)
         city_raw  = parts[0]
-
-        # Turn "new_york" -> "New York"
         city_name = city_raw.replace("_", " ").title()
 
         formatted_results.append("[Source: " + city_name + "]\n" + chunk_text)

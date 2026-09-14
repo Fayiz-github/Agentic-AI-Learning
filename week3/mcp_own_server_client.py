@@ -1,7 +1,7 @@
 """
 CONNECTING AN AGENT TO YOUR OWN MCP SERVER (running locally, over stdio)
 =====================================================================
-WHAT THIS SCRIPT DOES, IN PLAIN WORDS:
+WHAT THIS CODE DOES:
 
   This script is the "client" half of a pair. Its companion file,
   flights_mcp_server.py, defines a single tool (search_flights) as a

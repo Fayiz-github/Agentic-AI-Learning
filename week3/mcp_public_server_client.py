@@ -1,7 +1,7 @@
 """
 CONNECTING AN AGENT TO A PUBLIC MCP SERVER (DeepWiki)
 =====================================================================
-WHAT THIS SCRIPT DOES, IN PLAIN WORDS:
+WHAT THIS CODE DOES:
 
   So far, every "tool" in earlier scripts was a Python function you
   wrote yourself, living inside the same file as your agent. This

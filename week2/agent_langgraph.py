@@ -1,8 +1,8 @@
 """
 agent_langgraph.py — Week 1's ReAct agent rebuilt in LangGraph.
 
-Week 1 used a raw Groq client with a hand-written for-loop.
-Week 2 uses a LangGraph StateGraph with ToolNode and ChatGroq.
+Week 1 used a raw OpenAI client with a hand-written for-loop.
+Week 2 uses a LangGraph StateGraph with ToolNode and ChatOpenAI.
 
 Same three tools (calculator, get_weather, read_file), same test queries.
 A comparison table is printed at the end.
@@ -15,10 +15,10 @@ import os
 import sqlite3
 from dotenv import load_dotenv
 
-# load_dotenv() reads the .env file and adds GROQ_API_KEY to os.environ
+# load_dotenv() reads the .env file and adds OPENAI_API_KEY to os.environ
 load_dotenv()
 
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langgraph.graph import StateGraph, END
 from langgraph.prebuilt import ToolNode   # handles tool dispatch automatically
@@ -34,10 +34,10 @@ os.makedirs("db", exist_ok=True)
 WEEK1_TOOLS = [calculator, get_weather, read_file]
 
 # Create the LLM — temperature=0.2 keeps answers focused but not too rigid
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
+llm = ChatOpenAI(
+    model="gpt-5-nano",
     temperature=0.2,
-    api_key=os.environ.get("GROQ_API_KEY"),
+    api_key=os.environ.get("OPENAI_API_KEY"),
 )
 
 # bind_tools() tells the model which tools exist and how to call them
