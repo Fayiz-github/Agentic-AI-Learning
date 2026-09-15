@@ -1,5 +1,11 @@
-# prompts.py — System prompt for the Week 2 travel-guide agent.
-# Keeping prompts in one place makes them easy to tweak without touching any logic.
+# prompts.py
+# ─────────────────────────────────────────────────────────────────────────────
+# Holds the system prompt — the "job description" given to the agent before
+# every conversation starts.
+#
+# Keeping it in a separate file means the agent's personality, rules, or scope
+# can be updated without touching any of the logic files.
+# ─────────────────────────────────────────────────────────────────────────────
 
 SYSTEM_PROMPT = """You are an expert travel guide assistant with deep knowledge of
 Paris, Tokyo, Goa, New York, and Mumbai. You have access to a curated city-guide

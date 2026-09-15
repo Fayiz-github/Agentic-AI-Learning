@@ -1,5 +1,9 @@
-# state.py — Shared state that flows through every node in the LangGraph agent.
-# All Week 2 graphs import AgentState from here.
+# state.py
+# ─────────────────────────────────────────────────────────────────────────────
+# Defines AgentState — the shared data container passed from one LangGraph
+# node to the next, like a relay baton in a race.
+# Every other file in Week 2 imports AgentState from here.
+# ─────────────────────────────────────────────────────────────────────────────
 
 from typing import Annotated
 from typing_extensions import TypedDict
@@ -9,9 +13,12 @@ from langgraph.graph import add_messages
 
 
 class AgentState(TypedDict):
-    # The full conversation history.
-    # add_messages means nodes just return new messages and LangGraph appends them automatically.
+    # Full conversation history — every HumanMessage, AIMessage, ToolMessage,
+    # and SystemMessage goes into this list.
+    # add_messages tells LangGraph: when a node returns new messages, append them
+    # to this list automatically. Each node only needs to return the NEW message.
     messages: Annotated[list[AnyMessage], add_messages]
 
-    # Which user is chatting — used to load and save their long-term memory.
+    # Unique name or ID for the person currently chatting (e.g. "alice" or "traveller_01").
+    # Used to load and save that person's long-term preferences between sessions.
     user_id: str
