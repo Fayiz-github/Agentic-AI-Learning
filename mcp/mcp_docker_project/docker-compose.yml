@@ -1,0 +1,52 @@
+# =============================================================================
+# Docker Compose Configuration: Multi-Service MCP Stack
+# =============================================================================
+# This file defines two interconnected services:
+# 1. db-service : Internal FastAPI database microservice (SQLite backend)
+# 2. mcp-server : FastMCP Server exposing tools over Server-Sent Events (SSE)
+#
+# Docker Networking:
+# - Both containers join a shared default bridge network automatically.
+# - The MCP server talks to the database using the hostname 'http://db-service:8000'.
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Service 1: Internal Database Microservice (FastAPI + SQLite)
+  # ---------------------------------------------------------------------------
+  db-service:
+    build:
+      context: ./db_service
+    container_name: mcp_fastapi_db
+    restart: unless-stopped
+    ports:
+      # Host:Container port mapping
+      # Exposes Swagger UI to the host at http://localhost:8000/docs
+      - "8000:8000"
+    healthcheck:
+      # Tests readiness using Python's built-in urllib (avoids needing curl installed)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # Service 2: FastMCP Server (Python + Hugging Face RAG)
+  # ---------------------------------------------------------------------------
+  mcp-server:
+    build:
+      context: ./mcp_service
+    container_name: mcp_server
+    restart: unless-stopped
+    depends_on:
+      # Ensures the database is healthy and responding BEFORE starting MCP server
+      db-service:
+        condition: service_healthy
+    environment:
+      # Informs the MCP server how to reach the database inside Docker network
+      - DB_SERVICE_URL=http://db-service:8000
+    ports:
+      # Maps container port 8080 (SSE) to host port 8081
+      # Local clients connect to http://localhost:8081/sse
+      - "8081:8080"
